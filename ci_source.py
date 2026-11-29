@@ -19,7 +19,7 @@ try:
         prefixes = {PurePosixPath(entry.filename).parts[0] for entry in archive.infolist() if entry.filename}
         if len(prefixes) != 1:
             raise ValueError("Unexpected archive roots")
-        if not next(iter(prefixes)).endswith("-" + revision[:7]):
+        if not any(next(iter(prefixes)).endswith("-" + suffix) for suffix in [revision, revision[:7]]):
             raise ValueError("Archive does not match requested source commit")
         for entry in archive.infolist():
             relative = PurePosixPath(entry.filename)

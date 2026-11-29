@@ -1,6 +1,6 @@
 """Run actual UI/overlay/memory checks on a hardware-accelerated Android emulator."""
 from pathlib import Path
-import json,os,re,subprocess,time,xml.etree.ElementTree as ET,hashlib,zipfile
+import json,os,re,subprocess,time,xml.etree.ElementTree as ET,hashlib,zipfile,atexit,traceback
 from PIL import Image
 src=Path(os.environ['FAITH_SOURCE_DIR']);old=Path(os.environ['FAITH_OLD_SOURCE_DIR']);out=Path(os.environ['FAITH_QA_OUTPUT']);out.mkdir(exist_ok=True)
 rows=[]
@@ -24,11 +24,19 @@ def find(text=None,cls=None,tries=12):
    a=node.attrib
    if (text is None or a.get('text')==text) and (cls is None or a.get('class')==cls):return a
   time.sleep(.5)
- raise AssertionError('Control missing: '+str(text or cls))
+ shot('missing-control');(out/'missing-control-ui.json').write_text(json.dumps([n.attrib for n in ui()],indent=2))
+ case('control '+str(text or cls),False)
 def tap(a):
  n=list(map(int,re.findall(r'-?\d+',a['bounds'])));adb('shell','input','tap',(n[0]+n[2])//2,(n[1]+n[3])//2)
 def launch(component):
  value=adb('shell','am','start','-W','-n',component);case('launch '+component,'Error:' not in value);time.sleep(1)
+def diagnostics():
+ try:
+  shot('last-screen')
+  (out/'runtime-log.txt').write_text(adb('logcat','-d','-t','1500',check=False))
+  (out/'activities.txt').write_text(adb('shell','dumpsys','activity','activities',check=False))
+ except Exception as e:print('Diagnostic collection: '+type(e).__name__)
+atexit.register(diagnostics)
 def probe(phase):
  text=adb('shell','am','instrument','-w','-r','-e','phase',phase,'com.screenlife.faith.tests/.SmokeInstrumentation',timeout=180)
  (out/(phase+'.txt')).write_text(text);line=next(x for x in text.splitlines() if x.startswith('INSTRUMENTATION_RESULT: report='));r=json.loads(line.split('report=',1)[1]);(out/(phase+'.json')).write_text(json.dumps(r,indent=2));case('native '+phase,r['failures']==0,r)

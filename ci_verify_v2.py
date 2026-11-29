@@ -49,7 +49,8 @@ def fixture():
  private fun test(n:String,f:()->Unit){try{f();rows.put(JSONObject().put("name",n).put("passed",true))}catch(t:Throwable){failures++;rows.put(JSONObject().put("name",n).put("passed",false).put("error",t.toString()))}}
  override fun onStart(){main{World.init(targetContext)}
   when(phase){
-   "seed"->{main{World.setEnabled(false);World.prefs.edit().putString("upgrade_seed","v2-existing-history").putBoolean("voice",false).commit();World.life.state.memories.add(Memory(System.currentTimeMillis(),"test","v2-upgrade-marker"));World.save()};test("seed persisted"){check(World.prefs.getString("state","")!!.contains("v2-upgrade-marker"))}}
+   "seed"->{main{World.setEnabled(false);World.prefs.edit().putString("upgrade_seed","v2-existing-history").putBoolean("voice",false).commit();World.life.state.memories.add(Memory(System.currentTimeMillis(),"test","v2-upgrade-marker"));World.save();check(World.prefs.edit().putString("state",World.prefs.getString("state",null)).commit())};test("seed persisted"){check(World.prefs.getString("state","")!!.contains("v2-upgrade-marker"))}}
+   "upgraded"->{test("old history immediately after signed update"){check(World.life.state.memories.any{it.text=="v2-upgrade-marker"})}}
    "state"->{
     test("old preferences survived signed update"){check(World.prefs.getString("upgrade_seed","")=="v2-existing-history")}
     test("old history survived signed update"){check(World.life.state.memories.any{it.text=="v2-upgrade-marker"})}
@@ -65,7 +66,7 @@ def fixture():
    }
    "resume"->{test("history survives restart"){check(World.life.state.memories.any{it.text=="v2-upgrade-marker"})};test("OFF survives restart"){check(!World.enabled)}}
   }
-  val r=JSONObject().put("phase",phase).put("count",rows.length()).put("failures",failures).put("tests",rows).put("renderer",World.prefs.getString("renderer_report","{}"));finish(if(failures==0) Activity.RESULT_OK else Activity.RESULT_CANCELED,Bundle().apply{putString("report",r.toString())})
+  val r=JSONObject().put("phase",phase).put("count",rows.length()).put("failures",failures).put("tests",rows).put("renderer",World.prefs.getString("renderer_report","{}")).put("memories",World.prefs.getString("state","{}")).put("recovery",World.prefs.getString("last_error",""));finish(if(failures==0) Activity.RESULT_OK else Activity.RESULT_CANCELED,Bundle().apply{putString("report",r.toString())})
  }
 }
 ''')
@@ -85,7 +86,7 @@ with zipfile.ZipFile(current) as z:
   if not n.startswith('META-INF/'):hashes[n]=hashlib.sha256(z.read(n)).hexdigest()
 (out/'payload-hashes.json').write_text(json.dumps(hashes,indent=2))
 case('install old release','Success' in adb('install','--no-incremental','-r',previous));case('install native fixture','Success' in adb('install','--no-incremental','-r',src/'dist/Faith-Tests.apk'));probe('seed')
-case('in-place signed update','Success' in adb('install','--no-incremental','-r',current))
+case('in-place signed update','Success' in adb('install','--no-incremental','-r',current));probe('upgraded')
 for args in [('shell','input','keyevent','224'),('shell','wm','dismiss-keyguard'),('shell','locksettings','set-disabled','true'),('shell','appops','set','com.screenlife.faith','SYSTEM_ALERT_WINDOW','allow'),('shell','pm','grant','com.screenlife.faith','android.permission.POST_NOTIFICATIONS'),('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility'),('shell','settings','put','secure','accessibility_enabled','1')]:adb(*args)
 adb('logcat','-c');launch('com.screenlife.faith/.MainActivity');power=find(cls='android.widget.Switch');case('starts OFF',power.get('checked')=='false');tap(power);time.sleep(12)
 case('foreground companion active','isForeground=true' in adb('shell','dumpsys','activity','services','com.screenlife.faith'))

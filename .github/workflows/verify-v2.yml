@@ -46,6 +46,7 @@ jobs:
         run: |
           cd "$FAITH_SOURCE_DIR"
           "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" -b --python model-lab/tools/generate_character.py -- model-lab/profiles/mara.json > "$RUNNER_TEMP/faith-private-assets.log" 2>&1
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" -b --python model-lab/tools/generate_character.py -- model-lab/profiles/faith.json >> "$RUNNER_TEMP/faith-private-assets.log" 2>&1
           python3 model-lab/tools/build_valery.py >> "$RUNNER_TEMP/faith-private-assets.log" 2>&1
       - name: Enable standard-runner hardware acceleration
         run: sudo chmod 666 /dev/kvm

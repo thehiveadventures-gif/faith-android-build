@@ -38,15 +38,15 @@ jobs:
       - name: Install free build dependencies
         run: |
           python3 ci_tools.py
-          python3 -m pip install --quiet pillow numpy
+          python3 -m pip install --quiet pillow numpy cryptography
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           curl -fsSL https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz -o "$RUNNER_TEMP/blender.tar.xz"
           tar -xf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP"
       - name: Reproduce character assets privately
         run: |
           cd "$FAITH_SOURCE_DIR"
-          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" -b --python model-lab/tools/generate_character.py -- model-lab/profiles/mara.json > "$RUNNER_TEMP/faith-private-assets.log" 2>&1
-          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" -b --python model-lab/tools/generate_character.py -- model-lab/profiles/faith.json >> "$RUNNER_TEMP/faith-private-assets.log" 2>&1
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" -b --python-exit-code 1 --python model-lab/tools/generate_character.py -- model-lab/profiles/mara.json > "$RUNNER_TEMP/faith-private-assets.log" 2>&1
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" -b --python-exit-code 1 --python model-lab/tools/generate_character.py -- model-lab/profiles/faith.json >> "$RUNNER_TEMP/faith-private-assets.log" 2>&1
           python3 model-lab/tools/build_valery.py >> "$RUNNER_TEMP/faith-private-assets.log" 2>&1
       - name: Enable standard-runner hardware acceleration
         run: sudo chmod 666 /dev/kvm
@@ -63,6 +63,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           script: python3 ci_verify_v2.py
+      - name: Preserve tested APK with public-key encryption
+        run: python3 ci_delivery.py
       - name: Publish safe test evidence only
         if: always()
         env:
@@ -77,4 +79,6 @@ jobs:
             for p in out.iterdir():
               if p.is_file() and p.suffix in ['.json','.txt','.png']: z.write(p,p.name)
           PY
-          gh release create "model-lab-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Faith model lab verification ${GITHUB_RUN_ID}" --notes "Synthetic UI/renderer verification only. No application source, signing identity or source archive URL is published." --prerelease --latest=false faith-model-lab-qa.zip
+          delivery_assets=(faith-model-lab-qa.zip)
+          if test -f faith-tested-apk.bin; then delivery_assets+=(faith-tested-apk.bin); fi
+          gh release create "model-lab-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Faith model lab verification ${GITHUB_RUN_ID}" --notes "Synthetic UI/renderer verification only. No application source, signing identity or source archive URL is published." --prerelease --latest=false "${delivery_assets[@]}"

@@ -1,9 +1,9 @@
 """Run actual UI/overlay/memory checks on a hardware-accelerated Android emulator."""
 from pathlib import Path
-import json,os,re,subprocess,time,xml.etree.ElementTree as ET,hashlib,zipfile,atexit,traceback
+import json,os,re,subprocess,time,xml.etree.ElementTree as ET,hashlib,zipfile,atexit,traceback,urllib.request
 from PIL import Image
 src=Path(os.environ['FAITH_SOURCE_DIR']);old=Path(os.environ['FAITH_OLD_SOURCE_DIR']);out=Path(os.environ['FAITH_QA_OUTPUT']);out.mkdir(exist_ok=True)
-rows=[]
+rows=[];infrastructure=[]
 def adb(*args,timeout=120,check=True):
  p=subprocess.run(['adb',*map(str,args)],capture_output=True,timeout=timeout)
  if check and p.returncode:raise RuntimeError('adb failed: '+p.stderr.decode(errors='replace')[-200:])
@@ -17,7 +17,14 @@ def shot(name):
  adb('shell','screencap','-p','/data/local/tmp/faith-v2.png');adb('pull','/data/local/tmp/faith-v2.png',out/(name+'.png'));return Image.open(out/(name+'.png')).convert('RGB')
 def ui():
  adb('shell','uiautomator','dump','--compressed','/data/local/tmp/faith-v2.xml',timeout=45)
- return list(ET.fromstring(adb('shell','cat','/data/local/tmp/faith-v2.xml')).iter('node'))
+ nodes=list(ET.fromstring(adb('shell','cat','/data/local/tmp/faith-v2.xml')).iter('node'))
+ if any(n.attrib.get('text')=="Quickstep isn't responding" for n in nodes):
+  shot('system-launcher-anr-'+str(len(infrastructure)));infrastructure.append('Stock emulator launcher ANR; closed via visible system button')
+  (out/'infrastructure.json').write_text(json.dumps(infrastructure,indent=2))
+  tap(next(n.attrib for n in nodes if n.attrib.get('resource-id')=='android:id/aerr_close'));time.sleep(1)
+  adb('shell','uiautomator','dump','--compressed','/data/local/tmp/faith-v2.xml',timeout=45)
+  nodes=list(ET.fromstring(adb('shell','cat','/data/local/tmp/faith-v2.xml')).iter('node'))
+ return nodes
 def find(text=None,cls=None,tries=12):
  for _ in range(tries):
   for node in ui():
@@ -45,6 +52,8 @@ def fixture():
  file.write_text(prefix+r'''class SmokeInstrumentation:Instrumentation() {
  private var phase="state"; private val rows=JSONArray(); private var failures=0
  override fun onCreate(b:Bundle?){super.onCreate(b);phase=b?.getString("phase")?:"state";start()}
+ @Volatile private var speechStarts=0;@Volatile private var speechStops=0
+ private fun waitFor(f:()->Boolean){val at=SystemClock.elapsedRealtime();while(!f()){check(SystemClock.elapsedRealtime()-at<45000){"Speech callback timed out"};SystemClock.sleep(100)}}
  private fun main(f:()->Unit)=runOnMainSync(f)
  private fun test(n:String,f:()->Unit){try{f();rows.put(JSONObject().put("name",n).put("passed",true))}catch(t:Throwable){failures++;rows.put(JSONObject().put("name",n).put("passed",false).put("error",t.toString()))}}
  override fun onStart(){main{World.init(targetContext)}
@@ -63,6 +72,18 @@ def fixture():
     test("OFF persisted"){check(!World.enabled)}
     test("OFF freezes needs"){val e=World.life.state.energy;main{World.life.tick(System.currentTimeMillis()+3600000)};check(e==World.life.state.energy)}
     test("OFF stops observation and capture"){check(!ProjectionService.active);check((ContextAccessibility.instance?.serviceInfo?.eventTypes?:0)==0)}
+   }
+   "voice"->{
+    val listener=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){if(i.getBooleanExtra("speaking",false))speechStarts++ else speechStops++}}
+    main{targetContext.registerReceiver(listener,IntentFilter("com.screenlife.faith.SPEECH"),Context.RECEIVER_NOT_EXPORTED)}
+    test("first reply waits for actual TTS startup and completes"){
+     main{World.setEnabled(false);World.prefs.edit().putBoolean("voice",true).commit();World.setEnabled(true);World.say("Balance keeps you standing.")}
+     waitFor{World.lastSpeechStatus=="done"||World.lastSpeechStatus=="error"};check(World.lastSpeechStatus=="done");check(speechStarts>0 && speechStops>0)
+    }
+    test("master OFF cancels speech and late starts"){
+     main{World.say("Stay ready. ".repeat(40))};SystemClock.sleep(300);main{World.setEnabled(false)};val starts=speechStarts;SystemClock.sleep(700);check(!World.enabled && World.lastSpeechStatus=="paused");check(speechStarts==starts)
+    }
+    main{targetContext.unregisterReceiver(listener);World.prefs.edit().putBoolean("voice",false).commit()}
    }
    "resume"->{test("history survives restart"){check(World.life.state.memories.any{it.text=="v2-upgrade-marker"})};test("OFF survives restart"){check(!World.enabled)}}
   }
@@ -99,5 +120,10 @@ cx=int(w-80*d);cy=int(h-210*d);adb('shell','input','tap',cx,cy);time.sleep(.5);a
 case('hold opens Chat',find(text='A conversation. Not a command line.') is not None);tap(find(cls='android.widget.EditText'));adb('shell','input','text','My%sname%sis%sQA');adb('shell','input','keyevent','4');tap(find(text='Send'));time.sleep(2);shot('chat')
 tap(find(cls='android.widget.Switch'));time.sleep(2);case('OFF stops foreground companion','isForeground=true' not in adb('shell','dumpsys','activity','services','com.screenlife.faith'))
 launch('com.screenlife.faith.tests/.Playground');image=shot('overlay-off');pixels=list(image.crop((x,int(y+30*d),min(w,int(x+140*d)),min(h,int(y+220*d)))).getdata());teal=sum(abs(r-36)<5 and abs(g-100)<5 and abs(b-106)<5 for r,g,b in pixels);case('OFF hides figure',teal>len(pixels)*.98)
-probe('state');adb('shell','am','force-stop','com.screenlife.faith');probe('resume');crashes=adb('logcat','-d','-s','AndroidRuntime:E');(out/'crashes.txt').write_text(crashes);case('no app fatal exception','FATAL EXCEPTION' not in crashes)
+probe('state');adb('shell','am','force-stop','com.screenlife.faith');probe('resume')
+engine=Path(os.environ['RUNNER_TEMP'])/'faith-test-voice.apk'
+with urllib.request.urlopen('https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-1.52.0-signed.apk',timeout=60) as response:engine.write_bytes(response.read(12000001))
+case('test voice dependency checksum',hashlib.sha256(engine.read_bytes()).hexdigest()=='741b46abf84d843f9b0cce80136f60ffee9b9fe591601b9701aa2a9ff99c9ddf')
+case('install test voice engine','Success' in adb('install','--no-incremental','-r',engine));engine.unlink();adb('shell','settings','put','secure','tts_default_synth','com.reecedunn.espeak');launch('com.reecedunn.espeak/.DownloadVoiceData');time.sleep(3);adb('shell','am','force-stop','com.screenlife.faith');probe('voice')
+crashes=adb('logcat','-d','-s','AndroidRuntime:E');(out/'crashes.txt').write_text(crashes);case('no app fatal exception','FATAL EXCEPTION' not in crashes)
 print('VERIFIED actual Android runtime',len(rows),'top-level checks',flush=True)

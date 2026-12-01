@@ -54,6 +54,7 @@ jobs:
           cores: 2
           ram-size: 3072M
           heap-size: 512M
+          disk-size: 4096M
           disable-animations: true
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           script: python3 ci_recovery.py verify

@@ -15,6 +15,8 @@ def private_run(args,cwd=None):
   import re
   lines=(TMP/'faith-private-build.log').read_text(errors='replace').splitlines()
   errors=[line for line in lines if re.match(r'^[A-Za-z]+(?:Error|Exception):',line) or line.startswith('e: ')]
+  sanitized=[re.sub(r'/(?:[^/\s\"\']+/)+([^/\s\"\']+)',r'\1',re.sub(r'https?://\S+','[URL omitted]',line))[:500] for line in errors]
+  if sanitized:(OUT/'compiler-diagnostics.json').write_text(json.dumps({'errors':sanitized[-30:]},indent=2))
   summary=errors[-1] if errors else 'Process exit '+str(p.returncode)
   summary=re.sub(r'https?://\S+','[URL omitted]',summary)
   summary=re.sub(r'/(?:[^/\s\"\']+/)+([^/\s\"\']+)',r'\1',summary)

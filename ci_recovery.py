@@ -11,7 +11,15 @@ SRC=Path(os.environ.get('FAITH_SOURCE_DIR',TMP/'missing-source'));OLD=Path(os.en
 def private_run(args,cwd=None):
  with (TMP/'faith-private-build.log').open('a') as log:
   p=subprocess.run(args,cwd=cwd,stdout=log,stderr=subprocess.STDOUT)
- if p.returncode:raise RuntimeError('Private preparation/build failed; source logs excluded from public evidence')
+ if p.returncode:
+  import re
+  lines=(TMP/'faith-private-build.log').read_text(errors='replace').splitlines()
+  errors=[line for line in lines if re.match(r'^[A-Za-z]+(?:Error|Exception):',line)]
+  summary=errors[-1] if errors else 'Process exit '+str(p.returncode)
+  summary=re.sub(r'https?://\S+','[URL omitted]',summary)
+  summary=re.sub(r'/(?:[^/\s\"\']+/)+([^/\s\"\']+)',r'\1',summary)
+  (OUT/'preparation-failure.json').write_text(json.dumps({'process':Path(str(args[0])).name,'error':summary[:300]}))
+  raise RuntimeError('Private preparation/build failed: '+summary[:300])
 def payload(path):
  with zipfile.ZipFile(path) as z:return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.startswith('META-INF/')}
 if STEP=='prepare':

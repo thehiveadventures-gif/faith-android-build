@@ -1,6 +1,6 @@
 """Free Android verification; source and compiler output stay in ephemeral private paths."""
 from pathlib import Path
-import base64,datetime,hashlib,http.server,json,os,secrets,shutil,subprocess,sys,threading,urllib.request,zipfile
+import base64,datetime,hashlib,http.server,json,os,re,secrets,shutil,subprocess,sys,threading,time,urllib.request,zipfile
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import padding,rsa
@@ -8,6 +8,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.serialization import pkcs12
 STEP=sys.argv[1];TMP=Path(os.environ['RUNNER_TEMP']);OUT=Path(os.environ.get('FAITH_QA_OUTPUT',TMP/'faith-qa-v2'));OUT.mkdir(exist_ok=True)
 SRC=Path(os.environ.get('FAITH_SOURCE_DIR',TMP/'missing-source'));OLD=Path(os.environ.get('FAITH_OLD_SOURCE_DIR',TMP/'missing-old'))
+def release_apk(root):
+ version=re.search(r'versionName\s*=\s*"([0-9.]+)"',(root/'app/build.gradle.kts').read_text()).group(1)
+ return root/'dist'/('Faith-'+version+'.apk')
 def preserve_build_diagnostics():
  import xml.etree.ElementTree as ET
  findings=[]
@@ -68,14 +71,14 @@ if STEP=='prepare':
  for issue in ET.parse(SRC/'app/build/reports/lint-results-release.xml').getroot().findall('issue'):
   severity=issue.attrib['severity'];counts[severity]=counts.get(severity,0)+1
  (OUT/'build-lint.json').write_text(json.dumps({'buildSuccessful':True,'lintPassed':not counts.get('Error',0) and not counts.get('Fatal',0),'issuesBySeverity':counts,'sourceRevision':SRC.name[-40:]},indent=2))
- (OUT/'payload-hashes.json').write_text(json.dumps(payload(SRC/'dist/Faith-0.6.0.apk'),indent=2))
- print('Exact candidate native sources and equivalent 0.5 upgrade baseline built with disposable test signing. Production key is absent.')
+ (OUT/'payload-hashes.json').write_text(json.dumps(payload(release_apk(SRC)),indent=2))
+ print('Exact candidate native sources and equivalent previous-release upgrade baseline built with disposable test signing. Production key is absent.')
 elif STEP=='verify':
  requests=[]
  class Fixture(http.server.BaseHTTPRequestHandler):
   def log_message(self,*args):pass
   def do_POST(self):
-   body=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))));images=[p['image_url']['url'] for m in body.get('messages',[]) if isinstance(m.get('content'),list) for p in m['content'] if p.get('type')=='image_url'];requests.append({'path':self.path,'images':len(images),'imageHashes':[hashlib.sha256(i.encode()).hexdigest() for i in images]});fail=self.path.startswith('/fail/');answer={'error':{'message':'fixture unauthorized'}} if fail else {'model':'fixture-vision','choices':[{'message':{'content':'I see a teal article screen with a score of 4 and level 1.'}}]};self.send_response(401 if fail else 200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(json.dumps(answer).encode())
+   body=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))));time.sleep(3 if self.path.startswith('/slow/') else 0);images=[p['image_url']['url'] for m in body.get('messages',[]) if isinstance(m.get('content'),list) for p in m['content'] if p.get('type')=='image_url'];requests.append({'path':self.path,'images':len(images),'imageHashes':[hashlib.sha256(i.encode()).hexdigest() for i in images]});fail=self.path.startswith('/fail/');answer={'error':{'message':'fixture unauthorized'}} if fail else {'model':'fixture-vision','choices':[{'message':{'content':'I see a teal article screen with a score of 4 and level 1.'}}]};self.send_response(401 if fail else 200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(json.dumps(answer).encode())
  server=http.server.ThreadingHTTPServer(('0.0.0.0',8899),Fixture);threading.Thread(target=server.serve_forever,daemon=True).start();checks=[]
  def record(name,passed):
   checks.append({'name':name,'passed':bool(passed)});(OUT/'verification.json').write_text(json.dumps({'passed':bool(checks) and all(c['passed'] for c in checks),'checks':checks},indent=2));print(('PASS ' if passed else 'FAIL ')+name,flush=True)
@@ -90,12 +93,12 @@ elif STEP=='verify':
   report=json.loads(lines[-1].split('report=',1)[1]);(OUT/(name+'.json')).write_text(json.dumps(report,indent=2));record('native '+name,report['count']>0 and report['failures']==0)
   if report['failures']:raise RuntimeError('Native '+name+' assertions failed')
  try:
-  record('install 0.5 upgrade baseline','Success' in adb('install','--no-incremental','-r',OLD/'dist/Faith-0.5.0.apk'))
+  record('install previous release upgrade baseline','Success' in adb('install','--no-incremental','-r',release_apk(OLD)))
   record('install native checks','Success' in adb('install','--no-incremental','-r','-t',SRC/'dist/Faith-Tests.apk'));phase('seed')
-  record('signed in-place 0.5 to 0.6 upgrade','Success' in adb('install','--no-incremental','-r',SRC/'dist/Faith-0.6.0.apk'))
+  record('signed in-place previous release to candidate upgrade','Success' in adb('install','--no-incremental','-r',SRC/'dist/Faith-0.6.0.apk'))
   for args in [('shell','wm','dismiss-keyguard'),('shell','locksettings','set-disabled','true'),('shell','appops','set','com.screenlife.faith','SYSTEM_ALERT_WINDOW','allow'),('shell','pm','grant','com.screenlife.faith','android.permission.POST_NOTIFICATIONS'),('shell','pm','grant','com.screenlife.faith','android.permission.RECORD_AUDIO'),('shell','pm','grant','com.screenlife.faith','android.permission.READ_PHONE_STATE'),('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility'),('shell','settings','put','secure','accessibility_enabled','1')]:adb(*args)
   failed_phases=[]
-  for name in ['voice','main','resume','phone','recovery','autonomy','resume']:
+  for name in ['voice','main','resume','phone','recovery']+(['avatar'] if int(re.search(r'versionCode\s*=\s*(\d+)',(SRC/'app/build.gradle.kts').read_text()).group(1))>=7 else [])+['autonomy','resume']:
    adb('shell','am','force-stop','com.screenlife.faith')
    # Native main/autonomy fixtures bind accessibility after am instrument restarts the target.
    try:phase(name)

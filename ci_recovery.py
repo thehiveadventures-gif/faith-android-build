@@ -32,7 +32,7 @@ if STEP=='prepare':
  # Export is before optional preview rendering. Skip CPU renders; export inputs and native code are unchanged.
  generator=SRC/'model-lab/tools/generate_character.py';generator.write_text(generator.read_text().replace('bpy.ops.render.render(write_still=True)','None'))
  blender=TMP/'blender-4.3.2-linux-x64/blender'
- for profile in ['mara','faith']:private_run([str(blender),'-b','--python-exit-code','1','--python','model-lab/tools/generate_character.py','--','model-lab/profiles/'+profile+'.json'],SRC)
+ for profile in ['mara','faith']:private_run([str(blender),'-b','--python-exit-code','1','--python',str(SRC/'model-lab/tools/generate_character.py'),'--',str(SRC/'model-lab/profiles'/(profile+'.json'))],SRC)
  private_run(['python3','model-lab/tools/build_valery.py'],SRC)
  (OLD.parent/'toolchain').symlink_to(SRC.parent/'toolchain',target_is_directory=True)
  for asset in ['faith.glb','mara.glb','faith-study.glb']:shutil.copyfile(SRC/'model-lab/assets'/asset,OLD/'model-lab/assets'/asset)

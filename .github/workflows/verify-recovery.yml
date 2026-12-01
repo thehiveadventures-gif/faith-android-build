@@ -7,8 +7,8 @@ on:
         required: true
         type: string
       old_revision:
-        description: Existing 0.5 source commit
-        default: 0ef74a1a63291cf455e062bb16615155f19079da
+        description: Existing 0.6 source commit
+        default: 95b44d077e4352fcf21e9c5bc565d918132d46f0
         type: string
 permissions:
   contents: write

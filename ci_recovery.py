@@ -84,7 +84,11 @@ elif STEP=='verify':
   checks.append({'name':name,'passed':bool(passed)});(OUT/'verification.json').write_text(json.dumps({'passed':bool(checks) and all(c['passed'] for c in checks),'checks':checks},indent=2));print(('PASS ' if passed else 'FAIL ')+name,flush=True)
  def adb(*args,timeout=120):
   r=subprocess.run(['adb',*map(str,args)],capture_output=True,text=True,timeout=timeout)
-  if r.returncode:raise RuntimeError('ADB operation failed: '+str(args[:2]))
+  if r.returncode:
+   detail=re.sub(r'https?://\S+','[URL omitted]',(r.stdout+'\n'+r.stderr).strip())
+   detail=re.sub(r'/(?:[^/\s\"\']+/)+([^/\s\"\']+)',r'\1',detail)[:1800]
+   (OUT/'adb-failure.json').write_text(json.dumps({'operation':[str(x) for x in args[:2]],'exitCode':r.returncode,'detail':detail},indent=2))
+   raise RuntimeError('ADB operation failed: '+str(args[:2])+' '+detail[:700])
   return r.stdout
  def phase(name):
   text=adb('shell','am','instrument','-w','-e','phase',name,'-e','endpoint','http://10.0.2.2:8899','com.screenlife.faith.tests/com.screenlife.faith.tests.SmokeInstrumentation',timeout=600)
@@ -101,11 +105,16 @@ elif STEP=='verify':
   for name in ['voice','main','resume','phone','recovery']+(['avatar'] if int(re.search(r'versionCode\s*=\s*(\d+)',(SRC/'app/build.gradle.kts').read_text()).group(1))>=7 else [])+['autonomy','resume']:
    adb('shell','am','force-stop','com.screenlife.faith')
    # Native main/autonomy fixtures bind accessibility after am instrument restarts the target.
+   if name=='avatar':adb('shell','pm','enable','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceRecognitionFixture')
    try:phase(name)
    except Exception:failed_phases.append(name)
+   finally:
+    if name=='avatar':adb('shell','pm','disable','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceRecognitionFixture')
   if failed_phases:raise RuntimeError('Native phases failed: '+','.join(failed_phases))
   crashes=adb('logcat','-d','-s','AndroidRuntime:E');record('no app fatal exception','FATAL EXCEPTION' not in crashes)
  except Exception as error:
+  space=subprocess.run(['adb','shell','df','-k','/data'],capture_output=True,text=True,timeout=30)
+  (OUT/'emulator-disk.txt').write_text(space.stdout[:3000])
   record('complete Android gate',False);(OUT/'failure.json').write_text(json.dumps({'error':str(error)}));raise
  finally:
   (OUT/'model-requests.json').write_text(json.dumps(requests,indent=2))

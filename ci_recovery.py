@@ -40,6 +40,12 @@ if STEP=='prepare':
  (OLD.parent/'toolchain').symlink_to(SRC.parent/'toolchain',target_is_directory=True)
  for asset in ['faith.glb','mara.glb','faith-study.glb']:shutil.copyfile(SRC/'model-lab/assets'/asset,OLD/'model-lab/assets'/asset)
  private_run(['python3','tools/build.py'],OLD);private_run(['python3','tools/build.py','--tests'],SRC)
+ private_run([str(SRC.parent/'toolchain/gradle-8.14.3/bin/gradle'),'--no-daemon','--console=plain',':app:lintRelease'],SRC)
+ import xml.etree.ElementTree as ET
+ counts={}
+ for issue in ET.parse(SRC/'app/build/reports/lint-results-release.xml').getroot().findall('issue'):
+  severity=issue.attrib['severity'];counts[severity]=counts.get(severity,0)+1
+ (OUT/'build-lint.json').write_text(json.dumps({'buildSuccessful':True,'lintPassed':not counts.get('Error',0) and not counts.get('Fatal',0),'issuesBySeverity':counts,'sourceRevision':os.environ['SOURCE_REVISION']},indent=2))
  (OUT/'payload-hashes.json').write_text(json.dumps(payload(SRC/'dist/Faith-0.5.0.apk'),indent=2))
  print('Exact candidate native sources and equivalent 0.4 upgrade baseline built with disposable test signing. Production key is absent.')
 elif STEP=='verify':

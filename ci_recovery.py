@@ -45,7 +45,7 @@ if STEP=='prepare':
  counts={}
  for issue in ET.parse(SRC/'app/build/reports/lint-results-release.xml').getroot().findall('issue'):
   severity=issue.attrib['severity'];counts[severity]=counts.get(severity,0)+1
- (OUT/'build-lint.json').write_text(json.dumps({'buildSuccessful':True,'lintPassed':not counts.get('Error',0) and not counts.get('Fatal',0),'issuesBySeverity':counts,'sourceRevision':os.environ['SOURCE_REVISION']},indent=2))
+ (OUT/'build-lint.json').write_text(json.dumps({'buildSuccessful':True,'lintPassed':not counts.get('Error',0) and not counts.get('Fatal',0),'issuesBySeverity':counts,'sourceRevision':SRC.name[-40:]},indent=2))
  (OUT/'payload-hashes.json').write_text(json.dumps(payload(SRC/'dist/Faith-0.5.0.apk'),indent=2))
  print('Exact candidate native sources and equivalent 0.4 upgrade baseline built with disposable test signing. Production key is absent.')
 elif STEP=='verify':

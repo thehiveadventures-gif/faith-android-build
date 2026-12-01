@@ -14,7 +14,7 @@ def private_run(args,cwd=None):
  if p.returncode:
   import re
   lines=(TMP/'faith-private-build.log').read_text(errors='replace').splitlines()
-  errors=[line for line in lines if re.match(r'^[A-Za-z]+(?:Error|Exception):',line)]
+  errors=[line for line in lines if re.match(r'^[A-Za-z]+(?:Error|Exception):',line) or line.startswith('e: ')]
   summary=errors[-1] if errors else 'Process exit '+str(p.returncode)
   summary=re.sub(r'https?://\S+','[URL omitted]',summary)
   summary=re.sub(r'/(?:[^/\s\"\']+/)+([^/\s\"\']+)',r'\1',summary)
@@ -29,6 +29,7 @@ if STEP=='prepare':
  os.environ.update(FAITH_SIGNING_DIR=str(signing),ANDROID_SDK_ROOT=os.environ['ANDROID_HOME'])
  with Path(os.environ['GITHUB_ENV']).open('a') as env:env.write('FAITH_SIGNING_DIR='+str(signing)+'\nANDROID_SDK_ROOT='+os.environ['ANDROID_HOME']+'\n')
  private_run(['python3','tools/prepare_voice.py'],SRC)
+ private_run(['python3','tools/prepare_senses.py'],SRC)
  # Export is before optional preview rendering. Skip CPU renders; export inputs and native code are unchanged.
  generator=SRC/'model-lab/tools/generate_character.py';generator.write_text(generator.read_text().replace('bpy.ops.render.render(write_still=True)','None'))
  blender=TMP/'blender-4.3.2-linux-x64/blender'
@@ -40,14 +41,19 @@ if STEP=='prepare':
  (OLD.parent/'toolchain').symlink_to(SRC.parent/'toolchain',target_is_directory=True)
  for asset in ['faith.glb','mara.glb','faith-study.glb']:shutil.copyfile(SRC/'model-lab/assets'/asset,OLD/'model-lab/assets'/asset)
  private_run(['python3','tools/build.py'],OLD);private_run(['python3','tools/build.py','--tests'],SRC)
- private_run([str(SRC.parent/'toolchain/gradle-8.14.3/bin/gradle'),'--no-daemon','--console=plain',':app:lintRelease'],SRC)
+ private_run([str(SRC.parent/'toolchain/gradle-8.14.3/bin/gradle'),'--no-daemon','--console=plain',':app:lintRelease',':app:testReleaseUnitTest'],SRC)
  import xml.etree.ElementTree as ET
  counts={}
+ unit=[]
+ for path in (SRC/'app/build/test-results/testReleaseUnitTest').glob('TEST-*.xml'):
+  root=ET.parse(path).getroot();unit.append({'suite':root.attrib['name'],'tests':int(root.attrib['tests']),'failures':int(root.attrib['failures']),'errors':int(root.attrib['errors'])})
+ assert sum(v['tests'] for v in unit)>=8 and all(v['failures']==0 and v['errors']==0 for v in unit),'Local personality regression failed'
+ (OUT/'personality-unit-tests.json').write_text(json.dumps({'passed':True,'suites':unit},indent=2))
  for issue in ET.parse(SRC/'app/build/reports/lint-results-release.xml').getroot().findall('issue'):
   severity=issue.attrib['severity'];counts[severity]=counts.get(severity,0)+1
  (OUT/'build-lint.json').write_text(json.dumps({'buildSuccessful':True,'lintPassed':not counts.get('Error',0) and not counts.get('Fatal',0),'issuesBySeverity':counts,'sourceRevision':SRC.name[-40:]},indent=2))
- (OUT/'payload-hashes.json').write_text(json.dumps(payload(SRC/'dist/Faith-0.5.0.apk'),indent=2))
- print('Exact candidate native sources and equivalent 0.4 upgrade baseline built with disposable test signing. Production key is absent.')
+ (OUT/'payload-hashes.json').write_text(json.dumps(payload(SRC/'dist/Faith-0.6.0.apk'),indent=2))
+ print('Exact candidate native sources and equivalent 0.5 upgrade baseline built with disposable test signing. Production key is absent.')
 elif STEP=='verify':
  requests=[]
  class Fixture(http.server.BaseHTTPRequestHandler):
@@ -68,12 +74,12 @@ elif STEP=='verify':
   report=json.loads(lines[-1].split('report=',1)[1]);(OUT/(name+'.json')).write_text(json.dumps(report,indent=2));record('native '+name,report['count']>0 and report['failures']==0)
   if report['failures']:raise RuntimeError('Native '+name+' assertions failed')
  try:
-  record('install 0.4 upgrade baseline','Success' in adb('install','--no-incremental','-r',OLD/'dist/Faith-0.4.0.apk'))
+  record('install 0.5 upgrade baseline','Success' in adb('install','--no-incremental','-r',OLD/'dist/Faith-0.5.0.apk'))
   record('install native checks','Success' in adb('install','--no-incremental','-r','-t',SRC/'dist/Faith-Tests.apk'));phase('seed')
-  record('signed in-place 0.4 to 0.5 upgrade','Success' in adb('install','--no-incremental','-r',SRC/'dist/Faith-0.5.0.apk'))
-  for args in [('shell','wm','dismiss-keyguard'),('shell','locksettings','set-disabled','true'),('shell','appops','set','com.screenlife.faith','SYSTEM_ALERT_WINDOW','allow'),('shell','pm','grant','com.screenlife.faith','android.permission.POST_NOTIFICATIONS'),('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility'),('shell','settings','put','secure','accessibility_enabled','1')]:adb(*args)
+  record('signed in-place 0.5 to 0.6 upgrade','Success' in adb('install','--no-incremental','-r',SRC/'dist/Faith-0.6.0.apk'))
+  for args in [('shell','wm','dismiss-keyguard'),('shell','locksettings','set-disabled','true'),('shell','appops','set','com.screenlife.faith','SYSTEM_ALERT_WINDOW','allow'),('shell','pm','grant','com.screenlife.faith','android.permission.POST_NOTIFICATIONS'),('shell','pm','grant','com.screenlife.faith','android.permission.RECORD_AUDIO'),('shell','pm','grant','com.screenlife.faith','android.permission.READ_PHONE_STATE'),('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility'),('shell','settings','put','secure','accessibility_enabled','1')]:adb(*args)
   failed_phases=[]
-  for name in ['voice','main','resume','phone','recovery','resume']:
+  for name in ['voice','main','resume','phone','recovery','autonomy','resume']:
    adb('shell','am','force-stop','com.screenlife.faith')
    try:phase(name)
    except Exception:failed_phases.append(name)
@@ -91,7 +97,7 @@ elif STEP=='verify':
   server.shutdown()
 elif STEP=='encrypt':
  assert json.loads((OUT/'verification.json').read_text())['passed']
- data=(SRC/'dist/Faith-0.5.0.apk').read_bytes();key=secrets.token_bytes(32);nonce=secrets.token_bytes(12);public=serialization.load_pem_public_key(Path('delivery-public.pem').read_bytes());wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None));header={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'nonce':base64.b64encode(nonce).decode(),'wrapped_key':base64.b64encode(wrapped).decode()};Path('faith-tested-apk.bin').write_bytes(b'FMLAPK1\n'+json.dumps(header,separators=(',',':')).encode()+b'\n'+AESGCM(key).encrypt(nonce,data,None));(OUT/'tested-apk.json').write_text(json.dumps({'sha256':header['sha256'],'bytes':len(data),'productionSigningKeyOnRunner':False},indent=2))
+ data=(SRC/'dist/Faith-0.6.0.apk').read_bytes();key=secrets.token_bytes(32);nonce=secrets.token_bytes(12);public=serialization.load_pem_public_key(Path('delivery-public.pem').read_bytes());wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None));header={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'nonce':base64.b64encode(nonce).decode(),'wrapped_key':base64.b64encode(wrapped).decode()};Path('faith-tested-apk.bin').write_bytes(b'FMLAPK1\n'+json.dumps(header,separators=(',',':')).encode()+b'\n'+AESGCM(key).encrypt(nonce,data,None));(OUT/'tested-apk.json').write_text(json.dumps({'sha256':header['sha256'],'bytes':len(data),'productionSigningKeyOnRunner':False},indent=2))
 elif STEP=='report':
  (OUT/'source.json').write_text(json.dumps({'source_revision':os.environ['SOURCE_REVISION'],'physicalDeviceTested':False,'additionalExpenditure':0,'assetPreviewRendersSkipped':True,'oldBaselineRebuiltWithCandidateGeometry':True},indent=2))
  with zipfile.ZipFile('faith-recovery-qa.zip','w',zipfile.ZIP_DEFLATED) as z:

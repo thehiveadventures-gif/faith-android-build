@@ -32,6 +32,9 @@ if STEP=='prepare':
  # Export is before optional preview rendering. Skip CPU renders; export inputs and native code are unchanged.
  generator=SRC/'model-lab/tools/generate_character.py';generator.write_text(generator.read_text().replace('bpy.ops.render.render(write_still=True)','None'))
  blender=TMP/'blender-4.3.2-linux-x64/blender'
+ blender_python=next((blender.parent/'4.3/python/bin').glob('python3*'))
+ private_run([str(blender_python),'-m','ensurepip'])
+ private_run([str(blender_python),'-m','pip','install','pillow'])
  for profile in ['mara','faith']:private_run([str(blender),'-b','--python-exit-code','1','--python',str(SRC/'model-lab/tools/generate_character.py'),'--',str(SRC/'model-lab/profiles'/(profile+'.json'))],SRC)
  private_run(['python3','model-lab/tools/build_valery.py'],SRC)
  (OLD.parent/'toolchain').symlink_to(SRC.parent/'toolchain',target_is_directory=True)

@@ -76,11 +76,18 @@ elif STEP=='verify':
  except Exception as error:
   record('complete Android gate',False);(OUT/'failure.json').write_text(json.dumps({'error':str(error)}));raise
  finally:
-  (OUT/'model-requests.json').write_text(json.dumps(requests,indent=2));server.shutdown()
+  (OUT/'model-requests.json').write_text(json.dumps(requests,indent=2))
+  try:
+   crash=adb('logcat','-d','-b','crash')
+   safe=[line[:1000] for line in crash.splitlines() if any(word in line for word in ['Abort message:','signal ','Cmdline:','JNI DETECTED ERROR','libwebviewchromium.so'])]
+   (OUT/'native-crashes.json').write_text(json.dumps({'lines':safe},indent=2))
+  except Exception:pass
+  server.shutdown()
 elif STEP=='encrypt':
  assert json.loads((OUT/'verification.json').read_text())['passed']
  data=(SRC/'dist/Faith-0.5.0.apk').read_bytes();key=secrets.token_bytes(32);nonce=secrets.token_bytes(12);public=serialization.load_pem_public_key(Path('delivery-public.pem').read_bytes());wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None));header={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'nonce':base64.b64encode(nonce).decode(),'wrapped_key':base64.b64encode(wrapped).decode()};Path('faith-tested-apk.bin').write_bytes(b'FMLAPK1\n'+json.dumps(header,separators=(',',':')).encode()+b'\n'+AESGCM(key).encrypt(nonce,data,None));(OUT/'tested-apk.json').write_text(json.dumps({'sha256':header['sha256'],'bytes':len(data),'productionSigningKeyOnRunner':False},indent=2))
 elif STEP=='report':
  (OUT/'source.json').write_text(json.dumps({'source_revision':os.environ['SOURCE_REVISION'],'physicalDeviceTested':False,'additionalExpenditure':0,'assetPreviewRendersSkipped':True,'oldBaselineRebuiltWithCandidateGeometry':True},indent=2))
  with zipfile.ZipFile('faith-recovery-qa.zip','w',zipfile.ZIP_DEFLATED) as z:
-  for p in OUT.glob('*.json'):z.write(p,p.name)
+  for p in OUT.iterdir():
+   if p.suffix in ['.json','.txt']:z.write(p,p.name)

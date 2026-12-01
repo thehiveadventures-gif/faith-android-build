@@ -66,8 +66,12 @@ elif STEP=='verify':
   record('install native checks','Success' in adb('install','--no-incremental','-r','-t',SRC/'dist/Faith-Tests.apk'));phase('seed')
   record('signed in-place 0.4 to 0.5 upgrade','Success' in adb('install','--no-incremental','-r',SRC/'dist/Faith-0.5.0.apk'))
   for args in [('shell','wm','dismiss-keyguard'),('shell','locksettings','set-disabled','true'),('shell','appops','set','com.screenlife.faith','SYSTEM_ALERT_WINDOW','allow'),('shell','pm','grant','com.screenlife.faith','android.permission.POST_NOTIFICATIONS'),('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility'),('shell','settings','put','secure','accessibility_enabled','1')]:adb(*args)
-  for name in ['main','resume','phone','voice','recovery','resume']:
-   adb('shell','am','force-stop','com.screenlife.faith');phase(name)
+  failed_phases=[]
+  for name in ['voice','main','resume','phone','recovery','resume']:
+   adb('shell','am','force-stop','com.screenlife.faith')
+   try:phase(name)
+   except Exception:failed_phases.append(name)
+  if failed_phases:raise RuntimeError('Native phases failed: '+','.join(failed_phases))
   crashes=adb('logcat','-d','-s','AndroidRuntime:E');record('no app fatal exception','FATAL EXCEPTION' not in crashes)
  except Exception as error:
   record('complete Android gate',False);(OUT/'failure.json').write_text(json.dumps({'error':str(error)}));raise

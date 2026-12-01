@@ -97,13 +97,7 @@ elif STEP=='verify':
   failed_phases=[]
   for name in ['voice','main','resume','phone','recovery','autonomy','resume']:
    adb('shell','am','force-stop','com.screenlife.faith')
-   if name=='autonomy':
-    # Android may unbind accessibility after repeated force-stops; re-toggle the
-    # real service, just as the device user can do in Accessibility settings.
-    adb('shell','settings','put','secure','enabled_accessibility_services','')
-    adb('shell','settings','put','secure','accessibility_enabled','0')
-    adb('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility')
-    adb('shell','settings','put','secure','accessibility_enabled','1')
+   # Native main/autonomy fixtures bind accessibility after am instrument restarts the target.
    try:phase(name)
    except Exception:failed_phases.append(name)
   if failed_phases:raise RuntimeError('Native phases failed: '+','.join(failed_phases))

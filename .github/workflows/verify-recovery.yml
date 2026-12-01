@@ -26,6 +26,7 @@ jobs:
           persist-credentials: false
       - name: Retrieve private source snapshots
         env:
+          FAITH_SOURCE_READ_TOKEN: ${{ secrets.FAITH_SOURCE_READ_TOKEN }}
           FAITH_SOURCE_ARCHIVE_URL: ${{ secrets.FAITH_SOURCE_ARCHIVE_URL }}
           FAITH_OLD_SOURCE_ARCHIVE_URL: ${{ secrets.FAITH_OLD_SOURCE_ARCHIVE_URL }}
           FAITH_SOURCE_REVISION: ${{ inputs.source_revision }}

@@ -8,10 +8,24 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.serialization import pkcs12
 STEP=sys.argv[1];TMP=Path(os.environ['RUNNER_TEMP']);OUT=Path(os.environ.get('FAITH_QA_OUTPUT',TMP/'faith-qa-v2'));OUT.mkdir(exist_ok=True)
 SRC=Path(os.environ.get('FAITH_SOURCE_DIR',TMP/'missing-source'));OLD=Path(os.environ.get('FAITH_OLD_SOURCE_DIR',TMP/'missing-old'))
+def preserve_build_diagnostics():
+ import xml.etree.ElementTree as ET
+ findings=[]
+ lint=SRC/'app/build/reports/lint-results-release.xml'
+ if lint.is_file():
+  for issue in ET.parse(lint).getroot().findall('issue'):
+   if issue.attrib.get('severity') not in ['Error','Fatal']:continue
+   location=issue.find('location');findings.append({'kind':'lint','id':issue.attrib.get('id'),'message':issue.attrib.get('message','')[:700],'file':Path(location.attrib.get('file','')).name if location is not None else '', 'line':location.attrib.get('line') if location is not None else None})
+ for path in (SRC/'app/build/test-results/testReleaseUnitTest').glob('TEST-*.xml'):
+  for case in ET.parse(path).getroot().findall('testcase'):
+   failure=case.find('failure')
+   if failure is not None:findings.append({'kind':'unit','name':case.attrib.get('name'),'message':failure.attrib.get('message','')[:700]})
+ if findings:(OUT/'build-findings.json').write_text(json.dumps({'findings':findings},indent=2))
 def private_run(args,cwd=None):
  with (TMP/'faith-private-build.log').open('a') as log:
   p=subprocess.run(args,cwd=cwd,stdout=log,stderr=subprocess.STDOUT)
  if p.returncode:
+  preserve_build_diagnostics()
   import re
   lines=(TMP/'faith-private-build.log').read_text(errors='replace').splitlines()
   errors=[line for line in lines if re.match(r'^[A-Za-z]+(?:Error|Exception):',line) or line.startswith('e: ')]
@@ -49,7 +63,7 @@ if STEP=='prepare':
  unit=[]
  for path in (SRC/'app/build/test-results/testReleaseUnitTest').glob('TEST-*.xml'):
   root=ET.parse(path).getroot();unit.append({'suite':root.attrib['name'],'tests':int(root.attrib['tests']),'failures':int(root.attrib['failures']),'errors':int(root.attrib['errors'])})
- assert sum(v['tests'] for v in unit)>=8 and all(v['failures']==0 and v['errors']==0 for v in unit),'Local personality regression failed'
+ assert sum(v['tests'] for v in unit)>=10 and all(v['failures']==0 and v['errors']==0 for v in unit),'Local personality regression failed'
  (OUT/'personality-unit-tests.json').write_text(json.dumps({'passed':True,'suites':unit},indent=2))
  for issue in ET.parse(SRC/'app/build/reports/lint-results-release.xml').getroot().findall('issue'):
   severity=issue.attrib['severity'];counts[severity]=counts.get(severity,0)+1

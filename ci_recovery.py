@@ -107,7 +107,9 @@ elif STEP=='verify':
   for name in ['voice','main','resume','phone','recovery']+(['avatar'] if int(re.search(r'versionCode\s*=\s*(\d+)',(SRC/'app/build.gradle.kts').read_text()).group(1))>=7 else [])+['autonomy','resume']:
    adb('shell','am','force-stop','com.screenlife.faith')
    # Native main/autonomy fixtures bind accessibility after am instrument restarts the target.
-   if name=='avatar':adb('shell','pm','enable','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceRecognitionFixture')
+   if name=='avatar':
+    adb('shell','pm','grant','com.screenlife.faith.tests','android.permission.RECORD_AUDIO')
+    adb('shell','pm','enable','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceRecognitionFixture')
    try:phase(name)
    except Exception:failed_phases.append(name)
    finally:

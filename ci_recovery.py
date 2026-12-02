@@ -76,11 +76,29 @@ if STEP=='prepare':
  (OUT/'payload-hashes.json').write_text(json.dumps(payload(release_apk(SRC)),indent=2))
  print('Exact candidate native sources and equivalent previous-release upgrade baseline built with disposable test signing. Production key is absent.')
 elif STEP=='verify':
- requests=[]
+ requests=[];slow_started=threading.Event();slow_gate=threading.Event();slow_finished=threading.Event()
  class Fixture(http.server.BaseHTTPRequestHandler):
   def log_message(self,*args):pass
+  def do_GET(self):
+   if self.path=='/qa/slow-status':
+    self.send_response(200);self.end_headers();self.wfile.write(('waiting' if slow_started.is_set() else 'not started').encode());return
+   if self.path=='/qa/release-slow':
+    slow_gate.set();done=slow_finished.wait(10)
+    self.send_response(200 if done else 504);self.end_headers();self.wfile.write(('released' if done else 'reply not attempted').encode());return
+   self.send_response(404);self.end_headers()
   def do_POST(self):
-   body=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))));time.sleep(3 if self.path.startswith('/slow/') else 0);images=[p['image_url']['url'] for m in body.get('messages',[]) if isinstance(m.get('content'),list) for p in m['content'] if p.get('type')=='image_url'];requests.append({'path':self.path,'images':len(images),'imageHashes':[hashlib.sha256(i.encode()).hexdigest() for i in images]});fail=self.path.startswith('/fail/');answer={'error':{'message':'fixture unauthorized'}} if fail else {'model':'fixture-vision','choices':[{'message':{'content':'I see a teal article screen with a score of 4 and level 1.'}}]};self.send_response(401 if fail else 200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(json.dumps(answer).encode())
+   body=json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))))
+   images=[p['image_url']['url'] for m in body.get('messages',[]) if isinstance(m.get('content'),list) for p in m['content'] if p.get('type')=='image_url']
+   requests.append({'path':self.path,'images':len(images),'imageHashes':[hashlib.sha256(i.encode()).hexdigest() for i in images]})
+   held=self.path.startswith('/slow/')
+   if held:slow_started.set();slow_gate.wait(30)
+   fail=self.path.startswith('/fail/')
+   answer={'error':{'message':'fixture unauthorized'}} if fail else {'model':'fixture-vision','choices':[{'message':{'content':'I see a teal article screen with a score of 4 and level 1.'}}]}
+   try:
+    self.send_response(401 if fail else 200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(json.dumps(answer).encode())
+   except (BrokenPipeError,ConnectionResetError):pass
+   finally:
+    if held:slow_finished.set()
  server=http.server.ThreadingHTTPServer(('0.0.0.0',8899),Fixture);threading.Thread(target=server.serve_forever,daemon=True).start();checks=[]
  def record(name,passed):
   checks.append({'name':name,'passed':bool(passed)});(OUT/'verification.json').write_text(json.dumps({'passed':bool(checks) and all(c['passed'] for c in checks),'checks':checks},indent=2));print(('PASS ' if passed else 'FAIL ')+name,flush=True)

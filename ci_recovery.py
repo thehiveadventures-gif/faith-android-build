@@ -10,7 +10,9 @@ STEP=sys.argv[1];TMP=Path(os.environ['RUNNER_TEMP']);OUT=Path(os.environ.get('FA
 SRC=Path(os.environ.get('FAITH_SOURCE_DIR',TMP/'missing-source'));OLD=Path(os.environ.get('FAITH_OLD_SOURCE_DIR',TMP/'missing-old'))
 def release_apk(root):
  version=re.search(r'versionName\s*=\s*"([0-9.]+)"',(root/'app/build.gradle.kts').read_text()).group(1)
- return root/'dist'/('Faith-'+version+'.apk')
+ artifact=root/'dist'/('Faith-'+version+'.apk')
+ if not artifact.is_file():raise RuntimeError('Expected built release APK is missing: '+artifact.name)
+ return artifact
 def preserve_build_diagnostics():
  import xml.etree.ElementTree as ET
  findings=[]
@@ -99,7 +101,7 @@ elif STEP=='verify':
  try:
   record('install previous release upgrade baseline','Success' in adb('install','--no-incremental','-r',release_apk(OLD)))
   record('install native checks','Success' in adb('install','--no-incremental','-r','-t',SRC/'dist/Faith-Tests.apk'));phase('seed')
-  record('signed in-place previous release to candidate upgrade','Success' in adb('install','--no-incremental','-r',SRC/'dist/Faith-0.6.0.apk'))
+  record('signed in-place previous release to candidate upgrade','Success' in adb('install','--no-incremental','-r',release_apk(SRC)))
   for args in [('shell','wm','dismiss-keyguard'),('shell','locksettings','set-disabled','true'),('shell','appops','set','com.screenlife.faith','SYSTEM_ALERT_WINDOW','allow'),('shell','pm','grant','com.screenlife.faith','android.permission.POST_NOTIFICATIONS'),('shell','pm','grant','com.screenlife.faith','android.permission.RECORD_AUDIO'),('shell','pm','grant','com.screenlife.faith','android.permission.READ_PHONE_STATE'),('shell','settings','put','secure','enabled_accessibility_services','com.screenlife.faith/com.screenlife.faith.ContextAccessibility'),('shell','settings','put','secure','accessibility_enabled','1')]:adb(*args)
   failed_phases=[]
   for name in ['voice','main','resume','phone','recovery']+(['avatar'] if int(re.search(r'versionCode\s*=\s*(\d+)',(SRC/'app/build.gradle.kts').read_text()).group(1))>=7 else [])+['autonomy','resume']:
@@ -126,7 +128,7 @@ elif STEP=='verify':
   server.shutdown()
 elif STEP=='encrypt':
  assert json.loads((OUT/'verification.json').read_text())['passed']
- data=(SRC/'dist/Faith-0.6.0.apk').read_bytes();key=secrets.token_bytes(32);nonce=secrets.token_bytes(12);public=serialization.load_pem_public_key(Path('delivery-public.pem').read_bytes());wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None));header={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'nonce':base64.b64encode(nonce).decode(),'wrapped_key':base64.b64encode(wrapped).decode()};Path('faith-tested-apk.bin').write_bytes(b'FMLAPK1\n'+json.dumps(header,separators=(',',':')).encode()+b'\n'+AESGCM(key).encrypt(nonce,data,None));(OUT/'tested-apk.json').write_text(json.dumps({'sha256':header['sha256'],'bytes':len(data),'productionSigningKeyOnRunner':False},indent=2))
+ data=(release_apk(SRC)).read_bytes();key=secrets.token_bytes(32);nonce=secrets.token_bytes(12);public=serialization.load_pem_public_key(Path('delivery-public.pem').read_bytes());wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None));header={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'nonce':base64.b64encode(nonce).decode(),'wrapped_key':base64.b64encode(wrapped).decode()};Path('faith-tested-apk.bin').write_bytes(b'FMLAPK1\n'+json.dumps(header,separators=(',',':')).encode()+b'\n'+AESGCM(key).encrypt(nonce,data,None));(OUT/'tested-apk.json').write_text(json.dumps({'sha256':header['sha256'],'bytes':len(data),'productionSigningKeyOnRunner':False},indent=2))
 elif STEP=='report':
  (OUT/'source.json').write_text(json.dumps({'source_revision':os.environ['SOURCE_REVISION'],'physicalDeviceTested':False,'additionalExpenditure':0,'assetPreviewRendersSkipped':True,'oldBaselineRebuiltWithCandidateGeometry':True},indent=2))
  with zipfile.ZipFile('faith-recovery-qa.zip','w',zipfile.ZIP_DEFLATED) as z:

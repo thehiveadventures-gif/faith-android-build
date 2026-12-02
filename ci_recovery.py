@@ -109,11 +109,12 @@ elif STEP=='verify':
    # Native main/autonomy fixtures bind accessibility after am instrument restarts the target.
    if name=='avatar':
     adb('shell','pm','grant','com.screenlife.faith.tests','android.permission.RECORD_AUDIO')
-    adb('shell','pm','enable','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceRecognitionFixture')
+    control=adb('shell','am','broadcast','--include-stopped-packages','-n','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceFixtureControl','--ez','enabled','true')
+    if 'result=1' not in control:raise RuntimeError('Synthetic recognizer controller did not enable its own service: '+control[:700])
    try:phase(name)
    except Exception:failed_phases.append(name)
    finally:
-    if name=='avatar':adb('shell','pm','disable','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceRecognitionFixture')
+    if name=='avatar':adb('shell','am','broadcast','--include-stopped-packages','-n','com.screenlife.faith.tests/com.screenlife.faith.tests.VoiceFixtureControl','--ez','enabled','false')
   if failed_phases:raise RuntimeError('Native phases failed: '+','.join(failed_phases))
   crashes=adb('logcat','-d','-s','AndroidRuntime:E');record('no app fatal exception','FATAL EXCEPTION' not in crashes)
  except Exception as error:
